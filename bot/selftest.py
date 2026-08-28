@@ -49,9 +49,20 @@ norm = [avito.normalize_item(r) for r in items]
 check("find_items_list + normalize", len(norm) == 2 and norm[0]["price"] == 32000 and norm[0]["id"] == 123456789)
 check("normalize: изображение с префиксом https", norm[0]["images"][0].startswith("https://10.img.avito.st"))
 
+# --- id региона/категории из страницы ---
+ids = avito._extract_api_ids(data)
+check("location_id извлечён", ids["location_id"] == 641560)
+
+ITEM_CAT = dict(ITEM, category={"id": 84, "slug": "telefony"}, images=[{"140x105": "//11.img.avito.st/image/1/1.def"}])
+ids2 = avito._extract_api_ids({"location": {"id": 641560}, "catalog": {"items": [ITEM_CAT]}})
+check("category_id извлечён", ids2["category_id"] == 84)
+it_img = avito.normalize_item(ITEM_CAT)
+check("изображение из словаря размеров", it_img["images"] == ["https://11.img.avito.st/image/1/1.def"])
+
 # --- блокировка ---
 check("is_blocked: капча", avito.is_blocked(200, "Доступ ограничен: проблема с IP".encode()))
 check("is_blocked: 403", avito.is_blocked(403, b""))
+check("is_blocked: 439", avito.is_blocked(439, b""))
 check("is_blocked: обычная страница", not avito.is_blocked(200, (HTML % "{}").encode()))
 
 # --- оценка рынка ---

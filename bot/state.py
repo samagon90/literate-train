@@ -9,7 +9,8 @@ import os
 import time
 
 DEFAULTS = {
-    "seen": {},   # search_id -> {item_id: {"price": int, "ts": ms, "notified": bool}}
+    # item_id (глобально, во всех группах поиска) -> {"price", "ts", "notified", "sid"}
+    "seen": {},
     "stats": {},  # search_id -> {"prices": [...], "median": int, "n": int}
     "meta": {
         "baselined": {},      # search_id -> ts первого (тихого) скана
@@ -17,6 +18,7 @@ DEFAULTS = {
         "runs": 0,
         "paused": False,
         "last_blocked_warn_ts": 0,
+        "api_ids": {},        # search_id -> {"location_id": N, "category_id": M}
         "digest": {"since_ts": 0, "new": 0, "notified": 0, "last_sent_date": ""},
         "by_date": {},        # "YYYY-MM-DD" -> {"new": n, "notified": n}
     },
@@ -49,17 +51,15 @@ def save(path, state):
     os.replace(tmp, path)
 
 
-def trim(state, retention_days=30, max_seen_per_search=4000):
+def trim(state, retention_days=30, max_seen=6000):
     """Удаляет старые записи, чтобы state.json не разрастался."""
     now_ms = int(time.time() * 1000)
     cutoff = now_ms - retention_days * 24 * 3600 * 1000
-    for sid in list(state["seen"].keys()):
-        items = state["seen"][sid]
-        kept = {k: v for k, v in items.items() if v.get("ts", 0) > cutoff}
-        # при переполнении оставляем самые свежие
-        if len(kept) > max_seen_per_search:
-            kept = dict(sorted(kept.items(), key=lambda kv: kv[1].get("ts", 0))[-max_seen_per_search:])
-        state["seen"][sid] = kept
+    kept = {k: v for k, v in state["seen"].items() if v.get("ts", 0) > cutoff}
+    # при переполнении оставляем самые свежие
+    if len(kept) > max_seen:
+        kept = dict(sorted(kept.items(), key=lambda kv: kv[1].get("ts", 0))[-max_seen:])
+    state["seen"] = kept
     for date in list(state["meta"].get("by_date", {}).keys()):
         if date < time.strftime("%Y-%m-%d", time.gmtime(cutoff / 1000)):
             state["meta"]["by_date"].pop(date, None)

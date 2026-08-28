@@ -39,12 +39,10 @@ def build_search_url(region_slug, search, page=1):
     return url
 
 
-def build_api_url(region, search, page=1, api_version=9):
+def build_api_url(loc_id, cat_id, search, page=1, api_version=9):
     """URL мобильного API. Работает только если заданы числовые id."""
-    loc_id = int(region.get("location_id") or 0)
-    cat_id = int(search.get("category_id") or 0)
     if not loc_id or not cat_id:
-        raise FetchError("для api9 нужны location_id и category_id")
+        raise FetchError("для api9 нужны числовые location_id и category_id")
     params = {
         "key": MOBILE_API_KEY,
         "locationId": str(loc_id),
@@ -132,7 +130,7 @@ def normalize_item(raw):
         pid = raw.get("id")
         if pid is None:
             pid = raw.get("itemId")
-        if pid is None:
+        if pid is None or isinstance(pid, dict):
             return None
 
         price = None
@@ -163,7 +161,16 @@ def normalize_item(raw):
         imgs = raw.get("images")
         if isinstance(imgs, list):
             for im in imgs[:4]:
-                u = im.get("url") if isinstance(im, dict) else (im if isinstance(im, str) else None)
+                u = None
+                if isinstance(im, dict):
+                    u = im.get("url") or im.get("imageUrl") or im.get("src")
+                    if not u:  # словарь вида {"140x105": "https://..."}
+                        for v in im.values():
+                            if isinstance(v, str) and (v.startswith("http") or v.startswith("//")):
+                                u = v
+                                break
+                elif isinstance(im, str):
+                    u = im
                 if u:
                     if u.startswith("//"):
                         u = "https:" + u
@@ -184,17 +191,53 @@ def normalize_item(raw):
 
 def is_blocked(status, body_bytes):
     """Похоже ли, что Авито показал капчу/блокировку."""
-    if status in (403, 429):
+    if status in (403, 429, 439):
         return True
     head = body_bytes[:4000].decode("utf-8", "replace").lower()
     return any(m in head for m in BLOCK_MARKERS)
 
 
-def fetch_search(region, search, strategies, timeout=25):
+def _extract_api_ids(data):
+    """
+    Достаёт числовые id региона и категории из initialData страницы —
+    они нужны для запасной стратегии мобильного API.
+    """
+    ids = {"location_id": None, "category_id": None}
+    if not isinstance(data, dict):
+        return ids
+    loc = data.get("location")
+    if isinstance(loc, dict):
+        for key in ("id", "ddsId", "locationId"):
+            if loc.get(key):
+                try:
+                    ids["location_id"] = int(loc[key])
+                    break
+                except (TypeError, ValueError):
+                    continue
+    for raw in find_items_list(data)[:10]:
+        cat = raw.get("category")
+        if isinstance(cat, dict) and cat.get("id"):
+            try:
+                ids["category_id"] = int(cat["id"])
+                break
+            except (TypeError, ValueError):
+                pass
+        if raw.get("categoryId"):
+            try:
+                ids["category_id"] = int(raw["categoryId"])
+                break
+            except (TypeError, ValueError):
+                pass
+    return ids
+
+
+def fetch_search(region, search, strategies, timeout=25, api_ids=None):
     """
     Получает объявления по поисковому запросу.
-    Возвращает (items, meta), где meta — {status, strategy, blocked, size, url, error}.
+    Возвращает (items, meta), где meta — {status, strategy, blocked, size, url, error, api_ids}.
+    api_ids: ранее обнаруженные числовые id региона/категории (для мобильного API).
     """
+    api_ids = api_ids or {}
     last_error = None
     for strategy in strategies:
         url = None
@@ -215,8 +258,19 @@ def fetch_search(region, search, strategies, timeout=25):
                 items = [it for it in (normalize_item(r) for r in raw_items) if it]
                 if not items:
                     raise FetchError("initialData есть, но объявлений в нём нет")
+                return items, {
+                    "status": status,
+                    "strategy": strategy,
+                    "blocked": False,
+                    "size": len(body),
+                    "url": url,
+                    "error": None,
+                    "api_ids": _extract_api_ids(data),
+                }
             elif strategy in ("api9", "api11"):
-                url = build_api_url(region, search, api_version=int(strategy[-1]))
+                loc_id = int(region.get("location_id") or api_ids.get("location_id") or 0)
+                cat_id = int(search.get("category_id") or api_ids.get("category_id") or 0)
+                url = build_api_url(loc_id, cat_id, search, api_version=int(strategy[-1]))
                 status, body, _ = util.http_get(
                     url,
                     headers={"Accept": "application/json", "Referer": "https://m.avito.ru/"},
@@ -226,7 +280,14 @@ def fetch_search(region, search, strategies, timeout=25):
                 if is_blocked(status, body):
                     raise FetchError("блокировка/captcha (HTTP %s)" % status)
                 data = json.loads(body.decode("utf-8", "replace"))
-                raw_items = (data.get("result") or {}).get("items") or data.get("items") or []
+                # варианты расположения списка: result.catalog.items | catalog.items | result.items | items
+                result = data.get("result") if isinstance(data.get("result"), dict) else {}
+                raw_items = None
+                for candidate in (result.get("catalog"), data.get("catalog"), result, data):
+                    if isinstance(candidate, dict) and isinstance(candidate.get("items"), list):
+                        raw_items = candidate["items"]
+                        break
+                raw_items = raw_items or []
                 items = [it for it in (normalize_item(r) for r in raw_items) if it]
             else:
                 raise FetchError("неизвестная стратегия: %s" % strategy)
@@ -237,6 +298,7 @@ def fetch_search(region, search, strategies, timeout=25):
                 "size": len(body),
                 "url": url,
                 "error": None,
+                "api_ids": {},
             }
         except Exception as e:  # noqa: BLE001
             last_error = "%s: %s" % (type(e).__name__, str(e)[:200])
@@ -249,6 +311,7 @@ def fetch_search(region, search, strategies, timeout=25):
         "size": 0,
         "url": None,
         "error": last_error,
+        "api_ids": {},
     }
 
 

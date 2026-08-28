@@ -47,13 +47,20 @@ def load_models(path):
 
 
 def match_model(models, title):
-    """Возвращает модель из таблицы, если её ключевое слово есть в заголовке."""
+    """
+    Возвращает модель из таблицы по самому длинному ключевому слову,
+    совпавшему с заголовком (чтобы «iPhone 13 Pro» не спутать с «iPhone 13»,
+    а «PS5 Slim» — с «PS5»).
+    """
     t = normalize_title(title)
+    best = None  # (длина ключа, модель)
     for m in models:
         for kw in m["keywords"]:
             if kw and kw in t:
-                return m
-    return None
+                if best is None or len(kw) > best[0]:
+                    best = (len(kw), m)
+                break
+    return best[1] if best else None
 
 
 def update_median_stats(stats, prices, keep=400):

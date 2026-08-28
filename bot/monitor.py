@@ -88,6 +88,8 @@ def run_diag(cfg, models_file):
         log("сырых объявлений: %d, нормализовано: %d" % (len(items_raw), len([i for i in items if i])))
         if items:
             log("пример объявления: %s" % json.dumps(items[0], ensure_ascii=False)[:600])
+        ids = avito._extract_api_ids(data)
+        log("числовые id из страницы: %s" % json.dumps(ids, ensure_ascii=False))
         if "location" in data and isinstance(data["location"], dict):
             log("location: %s" % json.dumps(data["location"], ensure_ascii=False)[:400])
         cats = avito.extract_category_links(text, region["slug"])
@@ -96,7 +98,9 @@ def run_diag(cfg, models_file):
         # пробуем мобильное API
         for v in (9, 11):
             try:
-                api_url = avito.build_api_url({**region, "location_id": region.get("location_id") or 0}, search, api_version=v)
+                api_url = avito.build_api_url(
+                    ids.get("location_id") or 0, ids.get("category_id") or 0, search, api_version=v
+                )
                 st2, body2, _ = util.http_get(
                     api_url, headers={"Accept": "application/json"}, timeout=cfg["timeout"], with_proxy=True
                 )
@@ -115,13 +119,19 @@ def scan_once(cfg, models, state, tg):
     sent_this_run = 0
     cap = cfg["max_notifications_per_run"]
 
+    seen = state["seen"]  # глобальная дедупликация по id объявления
+    sent_ids = set()      # уже отправлено в этом запуске (защита от дублей между группами)
     for search in cfg["searches"]:
         sid = search["id"]
         stats = state["stats"].setdefault(sid, {})
-        seen = state["seen"].setdefault(sid, {})
         baselined = state["meta"]["baselined"].get(sid)
+        api_ids = state["meta"].setdefault("api_ids", {}).get(sid) or {}
 
-        items, meta = avito.fetch_search(region, search, cfg["strategies"], timeout=cfg["timeout"])
+        items, meta = avito.fetch_search(
+            region, search, cfg["strategies"], timeout=cfg["timeout"], api_ids=api_ids
+        )
+        if meta.get("api_ids") and (meta["api_ids"].get("location_id") or meta["api_ids"].get("category_id")):
+            state["meta"]["api_ids"][sid] = meta["api_ids"]
         summary["searches"] += 1
         if meta["blocked"]:
             summary["blocked"] += 1
@@ -145,26 +155,32 @@ def scan_once(cfg, models, state, tg):
         for it in items:
             if not it:
                 continue
-            prev = seen.get(str(it["id"]))
-            is_new = prev is None
-            summary["new"] += 1 if is_new else 0
-            seen[str(it["id"])] = {"price": it["price"], "ts": now_ms, "notified": prev.get("notified", False) if prev else False}
+            key = str(it["id"])
+            prev = seen.get(key)
+            if prev is None:
+                summary["new"] += 1
+                prev = seen[key] = {"price": it["price"], "ts": now_ms, "notified": False, "sid": sid}
+            else:
+                old_price = prev.get("price")
+                prev["price"] = it["price"]
+                prev["ts"] = now_ms
+                if (baselined and prev.get("notified") and it["price"] and old_price
+                        and old_price - it["price"] >= old_price * 0.10):
+                    # объявление уже отправляли — сообщим, что цена упала ещё на 10%+
+                    candidates.append(({
+                        "bargain": True, "market": None,
+                        "pct": int(round((old_price - it["price"]) / float(old_price) * 100)),
+                        "reason": "цена упала",
+                    }, it))
             if not baselined:
                 continue  # первый (тихий) прогон — только учимся
+            if prev.get("notified"):
+                continue  # уже отправляли (падение цены выше учтено отдельно)
             ev = market.evaluate(it, models, stats, search, now_ms)
             if ev["bargain"]:
                 candidates.append((ev, it))
-            elif prev and prev.get("notified") and it["price"] and prev.get("price"):
-                # объявление уже отправляли — сообщим, если цена упала ещё на 10%+
-                drop = prev["price"] - it["price"]
-                if drop >= prev["price"] * 0.10:
-                    ev2 = dict(ev)
-                    ev2["bargain"] = True
-                    ev2["pct"] = int(round(drop / float(prev["price"]) * 100))
-                    ev2["reason"] = "цена упала"
-                    candidates.append((ev2, it))
 
-        # 3) отмечаем первый прогон и шлём статус
+        # 3) отмечаем первый прогон
         if not baselined:
             state["meta"]["baselined"][sid] = now_ms
             log("search %s: первый прогон — уведомления пропущены (обучаюсь)" % sid)
@@ -175,6 +191,8 @@ def scan_once(cfg, models, state, tg):
             if sent_this_run >= cap:
                 log("достигнут лимит %d уведомлений за запуск" % cap)
                 break
+            if str(it["id"]) in sent_ids:
+                continue
             msg = notify.bargain_message(it, ev["market"], ev["pct"], ev.get("model"), region.get("name", ""), now_ms)
             try:
                 if it["images"]:
@@ -183,6 +201,7 @@ def scan_once(cfg, models, state, tg):
                     tg.send_text(msg)
                 sent_this_run += 1
                 summary["notified"] += 1
+                sent_ids.add(str(it["id"]))
                 seen[str(it["id"])]["notified"] = True
                 log("уведомление: %s | %s ₽ (−%d%%)" % (it["title"][:50], fmt_price(it["price"]), ev["pct"]))
             except Exception as e:  # noqa: BLE001

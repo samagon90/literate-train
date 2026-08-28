@@ -71,12 +71,15 @@ def price_text(p):
 
 
 def bargain_message(item, market, pct, model_name, region_name, now_ms):
-    """Текст уведомления о выгодном объявлении."""
+    """Текст уведомления о выгодном объявлении (или о дополнительном падении цены)."""
     lines = ["\U0001F4B8 Выгодная цена (\u2212%d%%)" % pct, ""]
     if model_name:
         lines[0] += " · %s" % model_name
     lines.append("<b>%s</b>" % item["title"].replace("<", "&lt;").replace(">", "&gt;"))
-    lines.append("Цена: <b>%s \u20bd</b> · Рынок: ~%s \u20bd" % (price_text(item["price"]), price_text(market)))
+    if market:
+        lines.append("Цена: <b>%s \u20bd</b> · Рынок: ~%s \u20bd" % (price_text(item["price"]), price_text(market)))
+    else:
+        lines.append("Цена: <b>%s \u20bd</b> · скидка выросла ещё на %d%%" % (price_text(item["price"]), pct))
     loc = item.get("location") or region_name
     age = age_text(item.get("sort_time"), now_ms)
     if age:
