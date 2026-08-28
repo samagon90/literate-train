@@ -1,0 +1,56 @@
+name: Avito Monitor
+
+on:
+  schedule:
+    # каждые 20 минут (UTC). Поменяйте при необходимости.
+    # 5 полей: минуты часы день месяц день_недели
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+    inputs:
+      diag:
+        description: "Диагностика: подробный дамп ответов Авито (без рассылки)"
+        type: boolean
+        default: false
+      reset_state:
+        description: "Сбросить накопленное состояние (уведомления придут заново)"
+        type: boolean
+        default: false
+      paused:
+        description: "Пауза: true — остановить мониторинг, false — возобновить"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: avito-monitor
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Загрузить состояние с ветки state
+        run: bash bot/ci/load_state.sh
+        env:
+          RESET_STATE: ${{ github.event.inputs.reset_state || 'false' }}
+
+      - name: Запустить мониторинг
+        run: python3 bot/monitor.py
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          AVITO_PROXY: ${{ secrets.AVITO_PROXY }}
+          DIAG: ${{ github.event.inputs.diag || 'false' }}
+          RESET_STATE: ${{ github.event.inputs.reset_state || 'false' }}
+          PAUSED: ${{ github.event.inputs.paused || '' }}
+
+      - name: Сохранить состояние в ветку state
+        if: always()
+        run: bash bot/ci/save_state.sh

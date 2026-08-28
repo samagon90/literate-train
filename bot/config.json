@@ -1,0 +1,95 @@
+{
+  "_comment": "Конфиг мониторинга. Подробности — в README.md",
+
+  "region": {
+    "slug": "respublika_krym",
+    "name": "Республика Крым",
+    "location_id": 0,
+    "_comment": "location_id — числовой id региона для мобильного API (заполняется по желанию; html-стратегия его не требует)"
+  },
+
+  "searches": [
+    {
+      "id": "electronics",
+      "label": "Электроника (вся)",
+      "path": "bytovaya_elektronika",
+      "query": "",
+      "min_price": 800,
+      "discount_pct": 25,
+      "use_median": false,
+      "min_samples": 30,
+      "max_pages": 1
+    },
+    {
+      "id": "iphone",
+      "label": "iPhone",
+      "path": "telefony",
+      "query": "iphone",
+      "min_price": 5000,
+      "discount_pct": 15,
+      "use_median": false,
+      "min_samples": 25,
+      "max_pages": 1
+    },
+    {
+      "id": "samsung",
+      "label": "Samsung Galaxy",
+      "path": "telefony",
+      "query": "samsung",
+      "min_price": 4000,
+      "discount_pct": 15,
+      "use_median": false,
+      "min_samples": 25,
+      "max_pages": 1
+    },
+    {
+      "id": "macbook",
+      "label": "MacBook",
+      "path": "noutbuki",
+      "query": "macbook",
+      "min_price": 10000,
+      "discount_pct": 15,
+      "use_median": false,
+      "min_samples": 20,
+      "max_pages": 1
+    },
+    {
+      "id": "ps5",
+      "label": "PlayStation 5",
+      "path": "igry_pristavki_i_programmy",
+      "query": "ps5",
+      "min_price": 5000,
+      "discount_pct": 18,
+      "use_median": true,
+      "min_samples": 20,
+      "max_pages": 1
+    },
+    {
+      "id": "gpu",
+      "label": "Видеокарты",
+      "path": "komplektuyuschie",
+      "query": "видеокарта",
+      "min_price": 3000,
+      "discount_pct": 20,
+      "use_median": false,
+      "min_samples": 20,
+      "max_pages": 1
+    }
+  ],
+
+  "exclude_words": [
+    "запчасти", "запчасть", "чехол", "стекло", "пленка", "корпус", "ремонт",
+    "аккумулятор", "батарея", "кабель", "зарядк", "услуг", "обмен",
+    "не работает", "на запчасти", "шлейф", "дисплей", "матрица", "клавиатура",
+    "подставка", "кронштейн", "трейд-ин", "трейдин", "скупка", "выкуп"
+  ],
+
+  "models_file": "reference_prices.json",
+  "max_notifications_per_run": 10,
+  "jitter_seconds": [2, 7],
+  "digest_hour_utc": 7,
+  "blocked_warn_interval_h": 6,
+  "retention_days": 30,
+  "timeout": 25,
+  "strategies": ["html", "api9"]
+}

@@ -1,0 +1,10 @@
+# локальное состояние мониторинга (в облаке хранится на git-ветке `state`)
+state.json
+state.new.json
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.vscode/
